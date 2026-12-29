@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyd
+*.egg-info/
+.Python
+build/
+dist/
+venv/
+.venv/
+
+# Local secrets and environment files
+.env
+.env.*
+!.env.example
+
+# Editor and operating system files
+.DS_Store
+Thumbs.db
+.idea/
+
+# Local assistant/tool metadata
+/.agents/
+/.bob/
+/.claude/
+/.codemaker/
+/skills-lock.json
+/backend/.agents/
+/backend/.bob/
+/backend/.claude/
+/backend/.codemaker/
+/backend/skills-lock.json
