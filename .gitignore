@@ -8,6 +8,7 @@ build/
 dist/
 venv/
 .venv/
+node_modules/
 
 # Local secrets and environment files
 .env
@@ -30,3 +31,4 @@ Thumbs.db
 /backend/.claude/
 /backend/.codemaker/
 /backend/skills-lock.json
+/.zip-inspect/

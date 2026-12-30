@@ -37,4 +37,10 @@ The root `render.yaml` defines a Python web service with `backend` as its root d
 - `SUPABASE_URL`
 - `SUPABASE_PUBLISHABLE_KEY`
 
+Set `FRONTEND_ORIGIN` to the deployed frontend origin if you want to restrict API CORS; it defaults to `*` for local setup.
+
 Render installs `backend/requirements.txt` and starts the app with Gunicorn. The `/` route is used for the health check. Do not commit `.env` files or private Supabase keys.
+
+## React frontend
+
+The React/Vite application is in `frontend/`. See [`frontend/README.md`](frontend/README.md) for local run steps, environment variables, and the required Supabase capacity migration. It calls the Flask API and listens to Supabase Realtime with periodic API refresh as a fallback.
