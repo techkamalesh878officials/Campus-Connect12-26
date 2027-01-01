@@ -1,6 +1,6 @@
-# CampusConnect API
+# CampusConnect
 
-A Flask API for reading event records from Supabase.
+React campus events site with a Flask API, Supabase data, and Supabase Auth for Student, Organizer, and Admin roles.
 
 ## API routes
 
@@ -28,26 +28,23 @@ Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in `backend/.env`, then run:
 python app.py
 ```
 
-The API is available at `http://127.0.0.1:5000`.
+For local temporary mode, the API is available at `http://127.0.0.1:5001`.
 
-## Deploy to Render
+## Deploy the authenticated website
 
-The root `render.yaml` defines a Python web service with `backend` as its root directory. In Render, create a Blueprint from the GitHub repository and supply these values when prompted (or add them under the service's environment settings):
+1. In Supabase SQL Editor, apply the capacity migration and then `backend/migrations/20270102_supabase_auth_roles.sql`.
+2. In Render, redeploy the Flask API from `main` and configure `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, the server-only `SUPABASE_SERVICE_ROLE_KEY`, and `FRONTEND_ORIGIN` (the exact Vercel origin, with no trailing slash).
+3. In Vercel, import this GitHub repository and set the project root to `frontend`. Vercel uses `frontend/vercel.json` (`npm run build`, output `dist`). Configure `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, and `VITE_API_BASE_URL` to the Render API origin.
+4. In Supabase Auth URL Configuration, add the Vercel production URL and your localhost URL to the allowed redirect URLs.
+5. Create an account with the sign-up screen, confirm the email if Supabase asks, then sign in. Public sign-up offers Student and Organizer. For Admin, create/sign up an account first, then promote its profile using the SQL comment at the end of the auth migration.
 
-- `SUPABASE_URL`
-- `SUPABASE_PUBLISHABLE_KEY`
+The frontend sends email/password directly to Supabase Auth; successful account creation creates an `auth.users` record and a matching `public.users` profile through the migration trigger. The service-role key stays on Render and is never sent to Vercel. Never commit real credentials.
 
-Set `FRONTEND_ORIGIN` to the deployed frontend origin if you want to restrict API CORS; it defaults to `*` for local setup.
-
-Render installs `backend/requirements.txt` and starts the app with Gunicorn. The `/` route is used for the health check. Do not commit `.env` files or private Supabase keys.
-
-## React frontend
-
-The React/Vite application is in `frontend/`. See [`frontend/README.md`](frontend/README.md) for local run steps, environment variables, and the required Supabase capacity migration. It calls the Flask API and listens to Supabase Realtime with periodic API refresh as a fallback.
+See [`frontend/README.md`](frontend/README.md) for full Vercel, Render, Supabase, and local demo setup.
 
 ## Self-contained local demo
 
-The local demo does not use Supabase. Open two PowerShell terminals from the repository root.
+The local demo does not use Supabase or require authentication. Open two PowerShell terminals from the repository root.
 
 Backend terminal:
 

@@ -1,8 +1,18 @@
-# CampusConnect React app
+# CampusConnect frontend
 
-## Local ephemeral demo
+## Publish to Vercel
 
-Start the backend from `backend` in one PowerShell terminal:
+1. Apply `backend/migrations/20261230_registration_capacity.sql` and then `backend/migrations/20270102_supabase_auth_roles.sql` in Supabase SQL Editor.
+2. In Render, deploy the repository's Flask service from the `backend` root. Set `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, and `FRONTEND_ORIGIN`. Use the Vercel site origin for `FRONTEND_ORIGIN`, without a trailing slash.
+3. In Vercel, import the repository and set **Root Directory** to `frontend`. Set `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, and `VITE_API_BASE_URL` to the Supabase project values and Render API origin. Redeploy after saving the variables.
+4. In Supabase **Authentication → URL Configuration**, set the Vercel URL as the Site URL and add it to Redirect URLs. Add `http://localhost:5173` while developing locally.
+5. Create Student and Organizer accounts from the page. Supabase Auth stores the account; a database trigger creates the matching `public.users` profile. To enable an Admin, first create their account, then use the promotion SQL at the bottom of `backend/migrations/20270102_supabase_auth_roles.sql`.
+
+Do not put `SUPABASE_SERVICE_ROLE_KEY` in Vercel or in a committed file. Vercel receives only the publishable key. Event, registration, and user data is read from the existing Supabase tables through Flask. The frontend refreshes periodically and subscribes to Supabase Realtime when enabled.
+
+## Local temporary demo
+
+Start the backend in a PowerShell terminal from `backend`:
 
 ```powershell
 $env:LOCAL_EPHEMERAL = "1"
@@ -10,7 +20,7 @@ $env:PYTHON_DOTENV_DISABLED = "1"
 python app.py
 ```
 
-In a second terminal, from `frontend`:
+In a second terminal from `frontend`:
 
 ```powershell
 Copy-Item .env.example .env
@@ -18,15 +28,14 @@ npm install
 npm run dev
 ```
 
-Leave Supabase variables blank. On localhost the API defaults to `http://localhost:5001` (set `LOCAL_PORT` on the backend to change it). Open `http://localhost:5173`. Stop the backend with Ctrl+C; it removes its temporary SQLite database and audit log. Startup creates a fresh seed and cleans stale instance folders.
+Keep Supabase variables blank for this local mode. Open `http://localhost:5173`. It uses temporary profiles and events stored under the operating system temp directory. Stop Flask with Ctrl+C to remove the temporary database and action log. A new server run starts with a fresh demo dataset.
 
-## Production mode
+## Local checks
 
-For production hosting, set `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, and `VITE_API_BASE_URL` in the frontend host. Keep the production API and Supabase credentials out of committed files. Production backend mode continues to use Supabase.
+```powershell
+# from backend
+python -m unittest discover -s tests -v
 
-This client talks to Flask for users, events, and registrations. Supabase Realtime can trigger refreshes when Supabase variables are configured; API polling is the fallback. Role switching selects an existing profile; there is no authentication.
-
-## Required database operation
-Apply `../backend/migrations/20261230_registration_capacity.sql` in the Supabase SQL editor. It adds a unique user/event constraint and an atomic event-row-locked registration RPC. Existing duplicate registrations must be resolved before the unique index can be created. Realtime subscriptions refresh the screens; 20-second polling is the fallback.
-
-The existing schema only includes event title, capacity, and status, so event forms intentionally use those fields. This app does not invent event descriptions, dates, or student profile columns.
+# from frontend
+npm run build
+```
