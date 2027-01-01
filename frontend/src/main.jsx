@@ -36,7 +36,7 @@ function App() {
       const [userData, eventData, registrationData] = await Promise.all([
         api('/api/users'), api('/api/events?limit=100'), api('/api/registrations')
       ]);
-      setUsers(userData.users || []);
+      setUsers((userData.users || []).map(user => ({ ...user, role: user.role === 'attendee' ? 'student' : user.role })));
       setEvents(eventData.events || []);
       setRegistrations(registrationData.registrations || []);
       if (!uid && userData.users?.length) {

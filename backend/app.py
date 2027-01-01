@@ -173,7 +173,7 @@ def create_registration():
     if not event_id or not user_id:
         return api_error("event_id and user_id must be valid UUIDs.")
     try:
-        student = supabase.table("users").select("id").eq("id", user_id).eq("role", "student").execute().data
+        student = supabase.table("users").select("id").eq("id", user_id).in_("role", ["student", "attendee"]).execute().data
         if not student:
             return api_error("Student profile not found.", 403)
         result = supabase.rpc("register_for_event", {"p_event_id": event_id, "p_user_id": user_id}).execute()
@@ -181,6 +181,8 @@ def create_registration():
     except APIError as exc:
         message = str(exc).lower()
         status = 409 if any(x in message for x in ("full", "closed", "already registered", "duplicate")) else 502
+        if "pgrst202" in message or "register_for_event" in message and "schema cache" in message:
+            return api_error("Registration is not enabled yet. Apply backend/migrations/20261230_registration_capacity.sql in the Supabase SQL Editor, then retry.", 503)
         return api_error(str(exc), status)
 
 
