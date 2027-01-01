@@ -44,3 +44,27 @@ Render installs `backend/requirements.txt` and starts the app with Gunicorn. The
 ## React frontend
 
 The React/Vite application is in `frontend/`. See [`frontend/README.md`](frontend/README.md) for local run steps, environment variables, and the required Supabase capacity migration. It calls the Flask API and listens to Supabase Realtime with periodic API refresh as a fallback.
+
+## Self-contained local demo
+
+The local demo does not use Supabase. Open two PowerShell terminals from the repository root.
+
+Backend terminal:
+
+```powershell
+cd backend
+$env:LOCAL_EPHEMERAL = "1"
+$env:PYTHON_DOTENV_DISABLED = "1"
+python app.py
+```
+
+Frontend terminal:
+
+```powershell
+cd frontend
+Copy-Item .env.example .env
+npm install
+npm run dev
+```
+
+Leave the Supabase values in `frontend/.env` blank for local mode. Vite selects `http://localhost:5001` automatically (`LOCAL_PORT` can override it). Open `http://localhost:5173`. Local state and the JSONL action log live in a uniquely named directory under the operating system temp folder. Stop Flask with Ctrl+C to remove that directory; restarting seeds a fresh demo. An abrupt prior run is cleaned on the next start. Run local backend checks with `python -m unittest discover -s tests` from `backend`.

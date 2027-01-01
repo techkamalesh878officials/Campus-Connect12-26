@@ -5,10 +5,14 @@ import { Ticket, Search, Plus, Users, X, Pencil, Trash2, RotateCcw, CalendarDays
 import './style.css';
 import './cards.css';
 
-const API = (import.meta.env.VITE_API_BASE_URL || 'https://campus-connect12-26.onrender.com').replace(/\/$/, '');
+const localBrowser = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+const defaultApi = localBrowser ? 'http://localhost:5001' : 'https://campus-connect12-26.onrender.com';
+const configuredApi = import.meta.env.VITE_API_BASE_URL;
+const configuredHost = configuredApi ? new URL(configuredApi, window.location.origin).hostname : '';
+const API = (localBrowser && configuredHost && !['localhost', '127.0.0.1'].includes(configuredHost) ? defaultApi : configuredApi || defaultApi).replace(/\/$/, '');
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
-const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
+const supabase = !localBrowser && supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
 const covers = Array.from({ length: 10 }, (_, i) => `/event-images/image_${i + 1}.png`);
 async function api(path, options = {}) {
   const response = await fetch(`${API}${path}`, { ...options, headers: { 'Content-Type': 'application/json', ...(options.headers || {}) } });
@@ -20,7 +24,7 @@ async function api(path, options = {}) {
 function App() {
   const [role, setRole] = useState('student');
   const [users, setUsers] = useState([]);
-  const [uid, setUid] = useState(localStorage.getItem('cc-user') || '');
+  const [uid, setUid] = useState(sessionStorage.getItem('cc-user') || '');
   const [events, setEvents] = useState([]);
   const [registrations, setRegistrations] = useState([]);
   const [busy, setBusy] = useState(true);
@@ -33,22 +37,39 @@ function App() {
     if (!quiet) setBusy(true);
     setError('');
     try {
-      const [userData, eventData, registrationData] = await Promise.all([
+      const results = await Promise.allSettled([
         api('/api/users'), api('/api/events?limit=100'), api('/api/registrations')
       ]);
+      const [userResult, eventResult, registrationResult] = results;
+      const userData = userResult.status === 'fulfilled' ? userResult.value : { users: [] };
+      const eventData = eventResult.status === 'fulfilled' ? eventResult.value : { events: [] };
+      const registrationData = registrationResult.status === 'fulfilled' ? registrationResult.value : { registrations: [] };
+      const failed = results.flatMap((result, index) => result.status === 'rejected' ? [['users', 'events', 'registrations'][index] + ': ' + result.reason.message] : []);
       setUsers((userData.users || []).map(user => ({ ...user, role: user.role === 'attendee' ? 'student' : user.role })));
       setEvents(eventData.events || []);
       setRegistrations(registrationData.registrations || []);
+      if (failed.length) setError(`Some data could not be loaded (${failed.join('; ')}). Refresh to retry.`);
       if (!uid && userData.users?.length) {
         const first = userData.users.find(u => u.role === role) || userData.users[0];
-        setUid(first.id); localStorage.setItem('cc-user', first.id);
+        setUid(first.id); sessionStorage.setItem('cc-user', first.id);
       }
     } catch (err) { setError(err.message); }
     finally { if (!quiet) setBusy(false); }
   }, [uid, role]);
 
   useEffect(() => {
-    refresh();
+    let active = true;
+    (async () => {
+      try {
+        const health = await api('/api/health');
+        const previous = sessionStorage.getItem('cc-instance');
+        if (previous && previous !== health.server_instance_id) {
+          sessionStorage.removeItem('cc-user'); setUid(''); setRole('student'); setUsers([]); setEvents([]); setRegistrations([]); setEditing(null); setAttendees(null); setQuery('');
+        }
+        sessionStorage.setItem('cc-instance', health.server_instance_id);
+        if (active) await refresh();
+      } catch (err) { if (active) { setError(`Backend unavailable: ${err.message}`); setBusy(false); } }
+    })();
     const timer = setInterval(() => refresh(true), 20000);
     let channel;
     if (supabase) {
@@ -57,7 +78,7 @@ function App() {
         .on('postgres_changes', { event: '*', schema: 'public', table: 'registrations' }, () => refresh(true))
         .subscribe();
     }
-    return () => { clearInterval(timer); if (channel) supabase.removeChannel(channel); };
+    return () => { active = false; clearInterval(timer); if (channel) supabase.removeChannel(channel); };
   }, [refresh]);
 
   const user = users.find(item => item.id === uid);
@@ -68,7 +89,7 @@ function App() {
     setRole(next);
     const nextUser = users.find(item => item.role === next);
     setUid(nextUser?.id || '');
-    if (nextUser) localStorage.setItem('cc-user', nextUser.id); else localStorage.removeItem('cc-user');
+    if (nextUser) sessionStorage.setItem('cc-user', nextUser.id); else sessionStorage.removeItem('cc-user');
   };
   async function save(event) {
     event.preventDefault(); setPending('save');
@@ -103,7 +124,7 @@ function App() {
   }
 
   return <div className={`app ${role}`}>
-    <header><div className="brand"><span className="logo"><Ticket/></span><b>Campus<span>Connect</span></b><small>● LIVE · CAMPUS</small></div><nav>{role === 'student' ? 'DISCOVER · MY PASSES' : 'MY EVENTS · PARTICIPANTS'}</nav><div className="switch"><button className={role === 'student' ? 'active' : ''} onClick={() => switchRole('student')}>Student</button><button className={role === 'organizer' ? 'active' : ''} onClick={() => switchRole('organizer')}>Organizer</button></div><select aria-label="Choose profile" value={uid} onChange={e => { setUid(e.target.value); localStorage.setItem('cc-user', e.target.value); }}><option value="">Choose profile</option>{users.filter(item => item.role === role).map(item => <option key={item.id} value={item.id}>{item.email}</option>)}</select></header>
+    <header><div className="brand"><span className="logo"><Ticket/></span><b>Campus<span>Connect</span></b><small>● LIVE · CAMPUS</small></div><nav>{role === 'student' ? 'DISCOVER · MY PASSES' : 'MY EVENTS · PARTICIPANTS'}</nav><div className="switch"><button className={role === 'student' ? 'active' : ''} onClick={() => switchRole('student')}>Student</button><button className={role === 'organizer' ? 'active' : ''} onClick={() => switchRole('organizer')}>Organizer</button></div><select aria-label="Choose profile" value={uid} onChange={e => { setUid(e.target.value); sessionStorage.setItem('cc-user', e.target.value); }}><option value="">Choose profile</option>{users.filter(item => item.role === role).map(item => <option key={item.id} value={item.id}>{item.email}</option>)}</select></header>
     <main>
       <section className="hero"><div><label>● CAMPUS PULSE · UPDATED LIVE</label><h1>{role === 'student' ? 'Every event on campus. Zero friction.' : 'Make campus happen.'}</h1><p>{role === 'student' ? 'Explore what’s happening across campus, track live seat counts and join with no sign-in.' : 'Create events and keep every seat accounted for.'}</p></div><div className="metric"><span>EVENTS AVAILABLE RIGHT NOW</span><strong>{visible.length}</strong><div className="metric-bottom"><div><b>{role === 'student' ? mine.length : visible.reduce((total, event) => total + count(event.id), 0)}</b><small>{role === 'student' ? 'Your registrations' : 'Total applicants'}</small></div><div><b>{visible.filter(event => event.status === 'open').length}</b><small>Open events</small></div></div></div></section>
       <section className="toolbar"><div className="search"><Search size={18}/><input aria-label="Search events" placeholder="Search events, venues, clubs" value={query} onChange={e => setQuery(e.target.value)}/></div><span className="event-total">{visible.length} {visible.length === 1 ? 'event' : 'events'}</span>{role === 'organizer' && <button className="primary" onClick={() => setEditing({})}><Plus size={17}/> Create event</button>}<button className="refresh" onClick={() => refresh()}><RotateCcw size={16}/> Refresh</button></section>
