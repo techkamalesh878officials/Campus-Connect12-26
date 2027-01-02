@@ -1,6 +1,7 @@
 import os
 import atexit
 import signal
+from pathlib import Path
 from uuid import UUID
 
 # Existing Render API deployment.
@@ -11,7 +12,7 @@ from postgrest import APIError
 from supabase import Client, create_client
 from ephemeral import EphemeralStore
 
-load_dotenv()
+load_dotenv(Path(__file__).resolve().with_name(".env"))
 url = os.environ.get("SUPABASE_URL")
 key = os.environ.get("SUPABASE_PUBLISHABLE_KEY")
 service_key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
@@ -77,8 +78,11 @@ def handle_options_preflight():
     header = request.headers.get("Authorization", "")
     if not header.startswith("Bearer "):
         return api_error("Sign in is required.", 401)
+    token = header[7:].strip()
+    if not token:
+        return api_error("Sign in is required.", 401)
     try:
-        auth_user = supabase.auth.get_user(header[7:]).user
+        auth_user = supabase.auth.get_user(token).user
         if not auth_user:
             return api_error("Session is invalid. Sign in again.", 401)
         profile_rows = admin_supabase.table("users").select("id,email,role").eq("id", str(auth_user.id)).execute().data
@@ -150,6 +154,11 @@ def db_failure(action):
     return api_error("Event service unavailable.", 502)
 
 
+def is_missing_rpc(exc, rpc_name):
+    message = str(exc).lower()
+    return "pgrst202" in message or (rpc_name.lower() in message and "schema cache" in message)
+
+
 @app.route("/api/users", methods=["GET"])
 def list_users():
     if not LOCAL_EPHEMERAL:
@@ -189,9 +198,6 @@ def events_collection():
             return jsonify({"events": store.events(limit, offset, organizer), "limit": limit, "offset": offset})
         try:
             query = admin_supabase.table("events").select("id,organizer_id,title,capacity,status").order("id").range(offset, offset + limit - 1)
-            organizer = valid_uuid(request.args.get("organizer_id")) if request.args.get("organizer_id") else None
-            if request.args.get("organizer_id") and not organizer:
-                return api_error("organizer_id must be a valid UUID.")
             if g.actor["role"] == "organizer":
                 organizer = g.actor["id"]
             if organizer:
@@ -211,7 +217,9 @@ def events_collection():
                 row["registration_count"] = counts.get(row["id"], 0)
                 row["organizer_email"] = organizer_emails.get(row.get("organizer_id"))
             return jsonify({"events": rows, "limit": limit, "offset": offset})
-        except APIError:
+        except APIError as exc:
+            if is_missing_rpc(exc, "event_registration_counts"):
+                return api_error("Database functions are not installed yet. Apply backend/migrations/20270102_supabase_auth_roles.sql in the Supabase SQL Editor, then retry.", 503)
             return db_failure("listing events")
 
     data = body()
@@ -276,9 +284,6 @@ def event_item(event_id):
             return db_failure("loading event")
     try:
         query = admin_supabase.table("events").select("id,organizer_id,title,capacity,status").eq("id", event_id)
-        if request.method == "GET":
-            rows = query.execute().data
-            return (jsonify({"event": rows[0]}), 200) if rows else api_error("Event not found.", 404)
         data = body()
         if g.actor["role"] not in ("organizer", "admin"):
             return api_error("Only organizers and admins can manage events.", 403)
@@ -315,7 +320,16 @@ def event_item(event_id):
             "p_status": changes.get("status"),
         }).execute()
         return jsonify({"event": result.data})
-    except APIError:
+    except APIError as exc:
+        if is_missing_rpc(exc, "delete_event_atomic") or is_missing_rpc(exc, "update_event_atomic"):
+            return api_error("Database functions are not installed yet. Apply backend/migrations/20270102_supabase_auth_roles.sql in the Supabase SQL Editor, then retry.", 503)
+        message = str(exc).lower()
+        if "lower than current registrations" in message:
+            return api_error("Capacity cannot be lower than current registrations.", 409)
+        if "event not found" in message:
+            return api_error("Event not found.", 404)
+        if any(x in message for x in ("cannot be empty", "must be positive", "must be open or closed")):
+            return api_error(str(exc), 400)
         return db_failure("updating event")
 
 
@@ -333,21 +347,20 @@ def create_registration():
         if LOCAL_EPHEMERAL:
             return jsonify({"registrations": store.registrations(event_id, user_id)})
         actor = g.actor
-        if actor["role"] == "student":
-            user_id = actor["id"]
-        elif actor["role"] == "organizer":
-            owned = {event["id"] for event in admin_supabase.table("events").select("id").eq("organizer_id", actor["id"]).execute().data}
-            if event_id and event_id not in owned: return api_error("Organizers can only view registrations for their own events.", 403)
-            if not user_id and owned:
-                event_ids = list(owned)
-                query = admin_supabase.table("registrations").select("id,user_id,event_id,created_at").in_("event_id", event_ids)
-                return jsonify({"registrations": query.order("created_at", desc=True).execute().data})
-            if not event_id: return jsonify({"registrations": []})
-        elif actor["role"] != "admin":
-            return api_error("Role cannot view registrations.", 403)
         try:
             query = admin_supabase.table("registrations").select("id,user_id,event_id,created_at")
-            if event_id:
+            if actor["role"] == "student":
+                user_id = actor["id"]
+            elif actor["role"] == "organizer":
+                owned = {event["id"] for event in admin_supabase.table("events").select("id").eq("organizer_id", actor["id"]).execute().data}
+                if event_id and event_id not in owned:
+                    return api_error("Organizers can only view registrations for their own events.", 403)
+                if not owned:
+                    return jsonify({"registrations": []})
+                query = query.in_("event_id", [event_id] if event_id else list(owned))
+            elif actor["role"] != "admin":
+                return api_error("Role cannot view registrations.", 403)
+            if event_id and actor["role"] != "organizer":
                 query = query.eq("event_id", event_id)
             if user_id:
                 query = query.eq("user_id", user_id)
@@ -372,10 +385,10 @@ def create_registration():
         result = admin_supabase.rpc("register_for_event", {"p_event_id": event_id, "p_user_id": user_id}).execute()
         return jsonify({"registration": result.data}), 201
     except APIError as exc:
+        if is_missing_rpc(exc, "register_for_event"):
+            return api_error("Registration is not enabled yet. Apply backend/migrations/20261230_registration_capacity.sql in the Supabase SQL Editor, then retry.", 503)
         message = str(exc).lower()
         status = 409 if any(x in message for x in ("full", "closed", "already registered", "duplicate")) else 502
-        if "pgrst202" in message or "register_for_event" in message and "schema cache" in message:
-            return api_error("Registration is not enabled yet. Apply backend/migrations/20261230_registration_capacity.sql in the Supabase SQL Editor, then retry.", 503)
         return api_error(str(exc), status)
 
 
@@ -425,7 +438,7 @@ def event_registrations(event_id):
     if g.actor["role"] not in ("organizer", "admin"):
         return api_error("Only organizers and admins can view applicant lists.", 403)
     if g.actor["role"] == "organizer":
-        if organizer_id != g.actor["id"]:
+        if organizer_id and organizer_id != g.actor["id"]:
             return api_error("Organizers can only view their own event applicants.", 403)
     try:
         query = admin_supabase.table("events").select("id").eq("id", event_id)
